@@ -12,9 +12,10 @@ object CastSessionEvents {
     fun addListener(listener: (Map<String, Any?>) -> Unit) { listeners.add(listener) }
     fun removeListener(listener: (Map<String, Any?>) -> Unit) { listeners.remove(listener) }
 
-    fun opening(request: CastRequest) = publish(mapOf(
+    fun opening(request: CastRequest, deviceName: String? = null) = publish(mapOf(
         "state" to "resolving", "requestId" to request.requestId,
         "title" to request.title, "server" to request.source.server,
+        "deviceName" to deviceName,
         "contentId" to request.contentId, "season" to request.season, "episode" to request.episode,
         "positionMs" to request.positionMs, "durationMs" to 0L
     ))

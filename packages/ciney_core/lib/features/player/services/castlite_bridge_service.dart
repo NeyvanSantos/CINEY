@@ -114,6 +114,76 @@ class CastLiteBridgeService {
     }
   }
 
+  static String _friendlyDirectError(Object error) {
+    if (error is PlatformException) {
+      return switch (error.code) {
+        'source_access_denied' =>
+          'O servidor bloqueou o acesso direto. Reabra a fonte ou troque de servidor.',
+        'device_not_found' =>
+          'A TV selecionada não foi encontrada mais na rede. Atualize a busca.',
+        'connect_timeout' =>
+          'Tempo esgotado ao conectar na TV. Verifique se ela está ligada no mesmo Wi-Fi.',
+        'load_failed' =>
+          'A TV recusou carregar este formato de vídeo. Tente outro servidor.',
+        'service_unavailable' =>
+          'Não foi possível iniciar o serviço de transmissão no Android.',
+        'unavailable' =>
+          'Abra o CiNey no celular Android para transmitir.',
+        'invalid_request' =>
+          'Este link não pode ser transmitido diretamente. Use o modo assistido.',
+        _ => 'Não foi possível transmitir diretamente (${error.code}).',
+      };
+    }
+    return 'Não foi possível iniciar a transmissão direta.';
+  }
+
+  /// Retorna `null` em caso de sucesso, ou uma mensagem amigável de erro.
+  static Future<String?> castDirect({
+    required BuildContext context,
+    required String deviceId,
+    required StreamSource source,
+    required String title,
+    required String posterUrl,
+    List<StreamSource>? sources,
+    int resumePositionMs = 0,
+    String? contentId,
+    int? season,
+    int? episode,
+    String? userAgent,
+  }) async {
+    final controller = AppPlatformServices.current.directCasting;
+    if (controller == null) {
+      return 'A transmissão direta não está disponível neste dispositivo.';
+    }
+    try {
+      if (!await controller.isAvailable()) {
+        return 'A transmissão está disponível no CiNey para celular Android.';
+      }
+      final request = buildRequest(
+        source: source,
+        title: title,
+        posterUrl: posterUrl,
+        sources: sources,
+        resumePositionMs: resumePositionMs,
+        contentId: contentId,
+        season: season,
+        episode: episode,
+      );
+      await controller.castDirect(
+        deviceId: deviceId,
+        request: request,
+        userAgent: userAgent,
+      );
+      return null;
+    } catch (error) {
+      AppLogger.warn(
+        'Falha ao transmitir direto (${error.runtimeType}).',
+        tag: 'CAST',
+      );
+      return _friendlyDirectError(error);
+    }
+  }
+
   static void _showMessage(BuildContext context, String message) {
     ScaffoldMessenger.maybeOf(
       context,

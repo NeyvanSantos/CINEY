@@ -270,6 +270,23 @@ class LocalMediaProxy(context: Context) : Closeable {
                     return
                 }
                 val text = String(manifest, StandardCharsets.UTF_8)
+                if (!text.trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("#EXTM3U")) {
+                    Log.w("CastLite-HLS", "Non-HLS 200 response (${text.length} bytes) host=${uri.host}; trying WebView transport")
+                    val browserResponse = frameTransport?.fetch(route.pageUrl, resource.url, null)
+                    if (browserResponse != null && browserResponse.status in 200..299) {
+                        if (resourceHost != null) route.browserHosts.add(resourceHost)
+                        responseStarted = true
+                        writeFrameResponse(route, resource, browserResponse, method, output,
+                            (System.nanoTime() - requestStartedNanos) / 1_000_000L)
+                        return
+                    }
+                    browserResponse?.body?.close()
+                    if (route.token == activeToken) route.denied?.invoke()
+                    responseStarted = true
+                    writeResponse(output, 502, "Bad Gateway", mapOf("Content-Type" to "text/plain"),
+                        "Origin did not return a valid HLS manifest".toByteArray(), false)
+                    return
+                }
                 Log.d("CastLite-HLS", "Original manifest size=${text.length} bytes")
                 val rewrittenText = rewriteHls(text, connection.url.toString(), route)
                 android.util.Log.d("CastLite-HLS", "Rewritten manifest size=${rewrittenText.length} bytes")

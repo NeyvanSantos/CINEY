@@ -1,12 +1,10 @@
 import 'package:cinemax/mobile/mobile_services.dart';
-import 'package:castlite_engine/castlite_engine.dart';
 import 'package:cinemax/features/auth/services/account_repository.dart';
 import 'package:cinemax/features/details/presentation/details_screen.dart';
 import 'package:cinemax/features/details/presentation/widgets/server_selection_sheet.dart';
 import 'package:cinemax/plugin_engine/manager/plugin_manager.dart';
 import 'package:cinemax/plugin_engine/models/content_item.dart';
 import 'package:cinemax/plugin_engine/models/stream_source.dart';
-import 'package:cinemax/plugin_engine/runtime/stream_resolver.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -47,24 +45,8 @@ class _Catalog extends PluginManager {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  final opened = <Map<Object?, Object?>>[];
-  setUp(() {
-    configureMobileServices();
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(CastLiteEngine.methods, (call) async {
-          if (call.method == 'isAvailable') return true;
-          if (call.method == 'open') {
-            opened.add(Map<Object?, Object?>.from(call.arguments as Map));
-          }
-          return null;
-        });
-    opened.clear();
-  });
-  tearDown(() {
-    debugDefaultTargetPlatformOverride = null;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(CastLiteEngine.methods, null);
-  });
+  setUp(configureMobileServices);
+  tearDown(() => debugDefaultTargetPlatformOverride = null);
 
   Future<void> pump(WidgetTester tester, Widget home) async {
     tester.view.physicalSize = const Size(360, 800);
@@ -91,7 +73,7 @@ void main() {
   }
 
   testWidgets(
-    'detalhes transmite o episódio escolhido, sem abrir player externo',
+    'detalhes não exibe opções de transmitir antes de iniciar o player',
     (tester) async {
       await pump(
         tester,
@@ -101,31 +83,14 @@ void main() {
           initialDetail: _series,
         ),
       );
-      final button = find.byKey(const ValueKey('cast-episode-9'));
-      await tester.ensureVisible(button);
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('server-option-0-idle')));
-      await tester.pumpAndSettle();
-      expect(opened, hasLength(1));
-      expect(opened.single['season'], 1);
-      expect(opened.single['episode'], 9);
-      expect(opened.single['title'], 'Série - Nono episódio');
-      final expected = StreamResolverService.resolveFromContentId(
-        'tmdb_1_series',
-        season: 1,
-        episode: 9,
-      );
-      expect(
-        (opened.single['sources'] as List).first['url'],
-        expected.first.url,
-      );
+      expect(find.byKey(const ValueKey('details-cast-link')), findsNothing);
+      expect(find.byKey(const ValueKey('cast-episode-9')), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets(
-    'ação no servidor preserva lista e contexto do episódio',
+    'seletor de servidores não exibe ação de transmitir antes do player',
     (tester) async {
       const sources = [
         StreamSource(
@@ -152,13 +117,7 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.byTooltip('Transmitir este servidor para TV').last);
-      await tester.pumpAndSettle();
-      expect(opened, hasLength(1));
-      expect(opened.single['sourceIndex'], 1);
-      expect(opened.single['season'], 2);
-      expect(opened.single['episode'], 9);
-      expect(opened.single['sources'], hasLength(2));
+      expect(find.byTooltip('Transmitir este servidor para TV'), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );

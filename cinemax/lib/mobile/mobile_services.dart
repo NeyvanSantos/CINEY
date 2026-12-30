@@ -8,8 +8,10 @@ import 'notification_settings_screen.dart';
 import '../features/auth/presentation/tv_pairing_scanner_screen.dart';
 
 void configureMobileServices() {
+  const casting = _NativeCastingSender();
   AppPlatformServices.current = AppPlatformServices(
-    casting: const _NativeCastingSender(),
+    casting: casting,
+    directCasting: casting,
     frameObserver: const _NativeFrameObserver(),
     scannerBuilder: (_) => const TvPairingScannerScreen(),
     announcements: MobileAnnouncements.instance,
@@ -19,7 +21,7 @@ void configureMobileServices() {
   );
 }
 
-class _NativeCastingSender implements CastingSender {
+class _NativeCastingSender implements DirectCastingController {
   const _NativeCastingSender();
 
   @override
@@ -28,6 +30,60 @@ class _NativeCastingSender implements CastingSender {
   @override
   Future<void> open(Map<String, Object?> request) =>
       CastLiteEngine.open(request);
+
+  @override
+  Stream<Map<String, dynamic>> get states => CastLiteEngine.states;
+
+  @override
+  Stream<List<CastDeviceInfo>> get devices => CastLiteEngine.devices.map(
+    (list) => list
+        .map(CastDeviceInfo.tryParse)
+        .whereType<CastDeviceInfo>()
+        .toList(growable: false),
+  );
+
+  @override
+  Future<List<CastDeviceInfo>> startDiscovery() async =>
+      (await CastLiteEngine.startDiscovery())
+          .map(CastDeviceInfo.tryParse)
+          .whereType<CastDeviceInfo>()
+          .toList(growable: false);
+
+  @override
+  Future<void> stopDiscovery() => CastLiteEngine.stopDiscovery();
+
+  @override
+  Future<List<CastDeviceInfo>> getDevices() async =>
+      (await CastLiteEngine.getDevices())
+          .map(CastDeviceInfo.tryParse)
+          .whereType<CastDeviceInfo>()
+          .toList(growable: false);
+
+  @override
+  Future<Map<String, dynamic>> getState() => CastLiteEngine.getState();
+
+  @override
+  Future<bool> attachFrameObserver(int webViewId) =>
+      CastLiteEngine.attachFrameObserver(webViewId);
+
+  @override
+  Future<void> detachFrameObserver(int webViewId) =>
+      CastLiteEngine.detachFrameObserver(webViewId);
+
+  @override
+  Future<void> castDirect({
+    required String deviceId,
+    required Map<String, Object?> request,
+    String? userAgent,
+  }) => CastLiteEngine.castDirect(
+    deviceId: deviceId,
+    request: request,
+    userAgent: userAgent,
+  );
+
+  @override
+  Future<void> command(String action, {int? positionMs}) =>
+      CastLiteEngine.command(action, positionMs: positionMs);
 }
 
 class _NativeFrameObserver implements MediaFrameObserver {

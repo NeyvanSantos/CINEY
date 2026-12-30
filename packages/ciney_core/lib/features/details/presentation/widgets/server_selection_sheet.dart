@@ -6,7 +6,6 @@ import '../../../../../core/config/theme/app_colors.dart';
 import '../../../../../core/widgets/focusable_surface.dart';
 import '../../../../../plugin_engine/models/content_item.dart';
 import '../../../../../plugin_engine/models/stream_source.dart';
-import '../../../player/services/castlite_bridge_service.dart';
 
 class _MoveServerIntent extends Intent {
   final int direction;
@@ -25,7 +24,6 @@ class ServerSelectionSheet extends StatefulWidget {
   final int? season;
   final int? episode;
   final bool isTv;
-  final bool isCastMode;
   final int initialIndex;
   final ValueChanged<int> onSelect;
 
@@ -35,7 +33,6 @@ class ServerSelectionSheet extends StatefulWidget {
     required this.sources,
     required this.isTv,
     required this.onSelect,
-    this.isCastMode = false,
     this.episodeText,
     this.season,
     this.episode,
@@ -259,20 +256,12 @@ class _ServerSelectionSheetState extends State<ServerSelectionSheet> {
                                 Container(
                                   padding: const EdgeInsets.all(10),
                                   decoration: BoxDecoration(
-                                    color: widget.isCastMode
-                                        ? AppColors.primary.withValues(
-                                            alpha: 0.15,
-                                          )
-                                        : AppColors.primarySurface,
+                                    color: AppColors.primarySurface,
                                     borderRadius: BorderRadius.circular(12),
                                   ),
-                                  child: Icon(
-                                    widget.isCastMode
-                                        ? Icons.cast_rounded
-                                        : Icons.dns_rounded,
-                                    color: widget.isCastMode
-                                        ? AppColors.primary
-                                        : AppColors.primary,
+                                  child: const Icon(
+                                    Icons.dns_rounded,
+                                    color: AppColors.primary,
                                     size: 22,
                                   ),
                                 ),
@@ -282,22 +271,18 @@ class _ServerSelectionSheetState extends State<ServerSelectionSheet> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        widget.isCastMode
-                                            ? 'Transmitir para TV'
-                                            : 'Escolha o Servidor',
-                                        style: const TextStyle(
+                                      const Text(
+                                        'Escolha o Servidor',
+                                        style: TextStyle(
                                           fontSize: 18,
                                           fontWeight: FontWeight.bold,
                                           color: Colors.white,
                                         ),
                                       ),
                                       Text(
-                                        widget.isCastMode
-                                            ? '${widget.item.title} • Escolha o servidor para transmitir'
-                                            : (widget.episodeText != null
-                                                  ? '${widget.item.title} • ${widget.episodeText}'
-                                                  : widget.item.title),
+                                        widget.episodeText != null
+                                            ? '${widget.item.title} • ${widget.episodeText}'
+                                            : widget.item.title,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -466,42 +451,11 @@ class _ServerSelectionSheetState extends State<ServerSelectionSheet> {
                 ),
               ),
               const SizedBox(width: 8),
-              if (widget.isCastMode) ...[
-                const Icon(
-                  Icons.cast_rounded,
-                  color: AppColors.primary,
-                  size: 28,
-                ),
-              ] else ...[
-                if (!widget.isTv) ...[
-                  IconButton(
-                    icon: const Icon(
-                      Icons.cast_rounded,
-                      color: AppColors.primary,
-                      size: 24,
-                    ),
-                    tooltip: 'Transmitir este servidor para TV',
-                    onPressed: () {
-                      CastLiteBridgeService.launchCast(
-                        context: context,
-                        source: source,
-                        sources: widget.sources,
-                        title: widget.item.title,
-                        posterUrl: widget.item.posterUrl,
-                        contentId: widget.item.id,
-                        season: widget.season,
-                        episode: widget.episode,
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                const Icon(
-                  Icons.play_circle_fill_rounded,
-                  color: AppColors.primary,
-                  size: 28,
-                ),
-              ],
+              const Icon(
+                Icons.play_circle_fill_rounded,
+                color: AppColors.primary,
+                size: 28,
+              ),
             ],
           ),
         ),

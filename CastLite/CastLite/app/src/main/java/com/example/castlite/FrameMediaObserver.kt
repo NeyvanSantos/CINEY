@@ -34,7 +34,17 @@ class FrameMediaObserver(
                     return@addWebMessageListener
                 }
                 if (data.optString("kind") == "ready") {
-                    reply.postMessage(currentPageId().toString())
+                    val readyPageId = currentPageId()
+                    val readyUrl = data.optString("pageUrl")
+                    if (VideoDetector.isHttpUrl(readyUrl)) {
+                        val page = Uri.parse(readyUrl)
+                        if (page.scheme == sourceOrigin.scheme && page.host == sourceOrigin.host &&
+                            page.port == sourceOrigin.port
+                        ) {
+                            transport.register(readyUrl, readyPageId, sourceOrigin.toString(), reply)
+                        }
+                    }
+                    reply.postMessage(readyPageId.toString())
                     return@addWebMessageListener
                 }
                 val pageId = data.optLong("pageId", -1)

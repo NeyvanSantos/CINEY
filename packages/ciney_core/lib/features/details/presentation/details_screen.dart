@@ -17,7 +17,6 @@ import '../../../plugin_engine/models/content_item.dart';
 import '../../../plugin_engine/models/stream_source.dart';
 import '../../../plugin_engine/runtime/stream_resolver.dart';
 import '../../favorites/presentation/favorite_button.dart';
-import '../../player/services/castlite_bridge_service.dart';
 import 'widgets/server_selection_sheet.dart';
 
 class DetailsScreen extends ConsumerStatefulWidget {
@@ -253,7 +252,6 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
     required ContentDetail item,
     required List<StreamSource> sources,
     required int initialIndex,
-    bool isCastMode = false,
     String? episodeText,
     int? season,
     int? episode,
@@ -270,78 +268,10 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
         season: season,
         episode: episode,
         isTv: widget.isTv,
-        isCastMode: isCastMode,
         initialIndex: initialIndex,
         onSelect: onSelect,
       ),
     );
-  }
-
-  Future<void> _onCastPressed(
-    ContentDetail item, {
-    int? episode,
-    String? episodeTitle,
-  }) async {
-    if (widget.isTv) return;
-    final request = ++_sourceRequestId;
-
-    final effectiveSeason = item.type == ContentType.movie
-        ? null
-        : _selectedSeason;
-    final effectiveEpisode = item.type == ContentType.movie
-        ? null
-        : (episode ??
-              (_episodes.isNotEmpty ? _episodes.first.episodeNumber : null) ??
-              1);
-
-    final sources = await _resolveSources(
-      item,
-      effectiveSeason,
-      effectiveEpisode,
-    );
-    if (!mounted || request != _sourceRequestId) return;
-
-    if (sources.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Nenhum servidor disponível para transmissão.'),
-        ),
-      );
-      return;
-    }
-
-    void doCast(int serverIndex) {
-      if (serverIndex < 0 || serverIndex >= sources.length) return;
-      CastLiteBridgeService.launchCast(
-        context: context,
-        source: sources[serverIndex],
-        sources: sources,
-        title: episodeTitle == null
-            ? item.title
-            : '${item.title} - $episodeTitle',
-        posterUrl: item.posterUrl,
-        contentId: item.id,
-        season: effectiveSeason,
-        episode: effectiveEpisode,
-      );
-    }
-
-    if (sources.length > 1) {
-      _showServerSelectionSheet(
-        item: item,
-        sources: sources,
-        initialIndex: 0,
-        isCastMode: true,
-        season: effectiveSeason,
-        episode: effectiveEpisode,
-        episodeText: effectiveSeason != null && effectiveEpisode != null
-            ? 'T$effectiveSeason:E$effectiveEpisode'
-            : null,
-        onSelect: doCast,
-      );
-    } else {
-      doCast(0);
-    }
   }
 
   Future<List<StreamSource>> _resolveSources(
@@ -574,29 +504,6 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                       FavoriteButton.fromDetail(detail: item),
                     ],
                   ),
-
-                  if (!widget.isTv) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        key: const ValueKey('details-cast-link'),
-                        onPressed: () => _onCastPressed(item),
-                        icon: const Icon(
-                          Icons.cast_rounded,
-                          color: AppColors.primary,
-                        ),
-                        label: Text(
-                          context.tr('detail.cast_button'),
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
 
                   const SizedBox(height: 20),
 
@@ -926,23 +833,6 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                                         ],
                                       ),
                                     ),
-                                    if (!widget.isTv)
-                                      IconButton(
-                                        key: ValueKey(
-                                          'cast-episode-$episodeNumber',
-                                        ),
-                                        tooltip:
-                                            'Transmitir episódio $episodeNumber',
-                                        icon: const Icon(
-                                          Icons.cast_rounded,
-                                          color: AppColors.primary,
-                                        ),
-                                        onPressed: () => _onCastPressed(
-                                          item,
-                                          episode: episodeNumber,
-                                          episodeTitle: ep.title,
-                                        ),
-                                      ),
                                     const Icon(
                                       Icons.arrow_forward_ios_rounded,
                                       size: 14,

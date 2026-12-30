@@ -30,6 +30,8 @@ import '../services/episode_sequence.dart';
 import '../services/watch_history_repository.dart';
 import '../services/tv_cast_service.dart';
 import '../services/castlite_bridge_service.dart';
+import '../services/cast_media_candidate.dart';
+import 'widgets/cast_control_sheet.dart';
 import '../../auth/services/account_repository.dart';
 import '../../profile/services/playback_preferences.dart';
 
@@ -218,6 +220,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _showDoubleTapRewind = false;
   Timer? _nativeProgressTimer;
 
+  // Transmissão direta (CastLite headless + CiNey TV)
+  CastMediaCandidate? _observedCastMedia;
+  String? _castUserAgent;
+  final ValueNotifier<bool> _castMediaReady = ValueNotifier<bool>(false);
+  final ValueNotifier<List<CastDeviceInfo>> _castDevices =
+      ValueNotifier<List<CastDeviceInfo>>(const []);
+  final ValueNotifier<Map<String, dynamic>> _castState =
+      ValueNotifier<Map<String, dynamic>>(const {'state': 'idle'});
+  StreamSubscription<List<CastDeviceInfo>>? _castDevicesSub;
+  StreamSubscription<Map<String, dynamic>>? _castStateSub;
+  bool _castDiscoveryStarted = false;
+
   // Controles e Customizações
   bool _controlsVisible = true;
   bool _isScreenLocked = false;
@@ -260,6 +274,40 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _watchHistoryStarted = _prepareWatchHistory();
     unawaited(_loadPlaybackPreferences());
     if (_hasEpisode) unawaited(_refreshNextEpisode());
+    if (!widget.isTv) unawaited(_initDirectCasting());
+  }
+
+  Future<void> _initDirectCasting() async {
+    final controller = AppPlatformServices.current.directCasting;
+    if (controller == null) return;
+    try {
+      if (!await controller.isAvailable() || !mounted) return;
+      _castDevicesSub?.cancel();
+      _castDevicesSub = controller.devices.listen(
+        (devices) {
+          if (mounted) _castDevices.value = devices;
+        },
+        onError: (_) {},
+      );
+      _castStateSub?.cancel();
+      _castStateSub = controller.states.listen(
+        (state) {
+          if (mounted) _castState.value = state;
+        },
+        onError: (_) {},
+      );
+      _castDiscoveryStarted = true;
+      final initialDevices = await controller.startDiscovery();
+      final initialState = await controller.getState();
+      if (!mounted) return;
+      if (initialDevices.isNotEmpty) _castDevices.value = initialDevices;
+      _castState.value = initialState;
+    } catch (error) {
+      AppLogger.warn(
+        'Descoberta antecipada de TVs indisponível (${error.runtimeType}).',
+        tag: 'CAST',
+      );
+    }
   }
 
   Future<void> _loadPlaybackPreferences() async {
@@ -807,7 +855,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _totalDuration = Duration.zero;
       _tvPointerEnabled = false;
       _tvPointerPosition = null;
+      _observedCastMedia = null;
     });
+    _castMediaReady.value = !source.isEmbed && source.isDirect;
     _tvPointerFocusNode.unfocus();
 
     _disposeCurrentPlayer();
@@ -964,6 +1014,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         'PlayerBridge',
         onMessageReceived: (message) {
           if (!isCurrent()) return;
+          if (!widget.isTv) {
+            final castCandidate = CastMediaCandidate.tryParse(message.message);
+            if (castCandidate != null) {
+              _observedCastMedia = castCandidate;
+              if (!_castMediaReady.value) _castMediaReady.value = true;
+              return;
+            }
+          }
           if (session.receive(message.message) &&
               session.progressRequestId == _progressRequestId &&
               _progressRequestId != null &&
@@ -976,14 +1034,33 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (controller.platform is AndroidWebViewController) {
         final webViewId =
             (controller.platform as AndroidWebViewController).webViewIdentifier;
+        unawaited(
+          controller
+              .getUserAgent()
+              .then((agent) {
+                if (isCurrent() && agent != null && agent.isNotEmpty) {
+                  _castUserAgent = agent;
+                }
+              })
+              .catchError((_) {}),
+        );
         try {
           final script = await rootBundle.loadString(
             AppEnvironment.assetPath('assets/player/embed_media_observer.js'),
           );
+          final castObserver = widget.isTv
+              ? ''
+              : await rootBundle.loadString(
+                  AppEnvironment.assetPath(
+                    'assets/player/embed_cast_observer.js',
+                  ),
+                );
           if (!isCurrent()) return;
           final installed = await AppFrameObserver.install(
             webViewId,
-            '$helpers\n$script',
+            widget.isTv
+                ? '$helpers\n$script'
+                : '$helpers\n$script\n$castObserver',
           );
           if (!isCurrent()) {
             await AppFrameObserver.remove(webViewId);
@@ -997,6 +1074,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               'WebView sem observação de frames; próximo episódio manual disponível.',
               tag: 'PLAYER',
             );
+          }
+          if (!widget.isTv) {
+            final castObserver = AppPlatformServices.current.directCasting;
+            if (castObserver != null) {
+              unawaited(
+                castObserver
+                    .attachFrameObserver(webViewId)
+                    .catchError((_) => false),
+              );
+            }
           }
         } catch (error) {
           AppLogger.warn(
@@ -1554,6 +1641,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           AppLogger.warn('Falha ao remover observador: $error', tag: 'PLAYER');
         }),
       );
+      if (!widget.isTv) {
+        unawaited(
+          AppPlatformServices.current.directCasting
+                  ?.detachFrameObserver(observedId)
+                  .catchError((_) {}) ??
+              Future<void>.value(),
+        );
+      }
     }
     _nativeProgressTimer = null;
     _embedSession?.dispose();
@@ -1572,6 +1667,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     AppLogger.info('Player fechado: $_title.', tag: 'PLAYER');
     _nextEpisodeFocusNode.dispose();
     _hideControlsTimer?.cancel();
+    _castDevicesSub?.cancel();
+    _castStateSub?.cancel();
+    if (_castDiscoveryStarted) {
+      unawaited(
+        AppPlatformServices.current.directCasting
+                ?.stopDiscovery()
+                .catchError((_) {}) ??
+            Future<void>.value(),
+      );
+    }
+    _castMediaReady.dispose();
+    _castDevices.dispose();
+    _castState.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations(
       widget.isTv ? const [] : [DeviceOrientation.portraitUp],
@@ -1927,24 +2035,37 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                   icon: const Icon(Icons.arrow_back_rounded),
                                   label: const Text('Voltar'),
                                 ),
-                                if (_sources.length > 1)
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.72,
-                                      ),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: Colors.white24),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _buildCastButton(
+                                      showReadyColor: true,
+                                      overlayStyle: true,
                                     ),
-                                    child: IconButton(
-                                      icon: const Icon(
-                                        Icons.dns_rounded,
-                                        color: AppColors.primary,
+                                    if (_sources.length > 1)
+                                      Container(
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(
+                                            alpha: 0.72,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                          border: Border.all(
+                                            color: Colors.white24,
+                                          ),
+                                        ),
+                                        child: IconButton(
+                                          icon: const Icon(
+                                            Icons.dns_rounded,
+                                            color: AppColors.primary,
+                                          ),
+                                          tooltip: 'Trocar Servidor',
+                                          onPressed: _showServerSelectorModal,
+                                        ),
                                       ),
-                                      tooltip: 'Trocar Servidor',
-                                      onPressed: _showServerSelectorModal,
-                                    ),
-                                  ),
+                                  ],
+                                ),
                               ],
                             ),
                           ),
@@ -2184,27 +2305,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               ),
             ),
 
-          // Botão Transmitir para TV (CastLite no Mobile)
+          // Botão Transmitir para TV (CastLite headless no Mobile)
           if (!widget.isTv)
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: IconButton(
-                icon: const Icon(
-                  Icons.cast_rounded,
-                  color: Colors.white,
-                  size: 20,
-                ),
-                tooltip: 'Transmitir para TV',
-                onPressed: () {
-                  _startHideControlsTimer();
-                  _castToTv();
-                },
-              ),
-            ),
+            _buildCastButton(showReadyColor: true, overlayStyle: false),
 
           // Botão Menu de Configurações do Player
           Container(
@@ -2230,6 +2333,185 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
   }
 
+  Widget _buildCastButton({
+    required bool showReadyColor,
+    required bool overlayStyle,
+  }) {
+    return ValueListenableBuilder<Map<String, dynamic>>(
+      valueListenable: _castState,
+      builder: (context, state, _) {
+        final status = (state['state'] as String? ?? 'idle').toLowerCase();
+        final active = status != 'idle' && status != 'unavailable';
+        return ValueListenableBuilder<bool>(
+          valueListenable: _castMediaReady,
+          builder: (context, ready, _) {
+            final iconColor = active
+                ? AppColors.primary
+                : (showReadyColor && ready ? Colors.greenAccent : Colors.white);
+            return Container(
+              margin: overlayStyle
+                  ? const EdgeInsets.only(right: 8)
+                  : const EdgeInsets.symmetric(horizontal: 4),
+              decoration: BoxDecoration(
+                color: overlayStyle
+                    ? Colors.black.withValues(alpha: 0.72)
+                    : (active
+                          ? AppColors.primary.withValues(alpha: 0.2)
+                          : Colors.white.withValues(alpha: 0.1)),
+                borderRadius: BorderRadius.circular(overlayStyle ? 12 : 10),
+                border: overlayStyle
+                    ? Border.all(
+                        color: active ? AppColors.primary : Colors.white24,
+                      )
+                    : null,
+              ),
+              child: IconButton(
+                icon: Icon(
+                  active ? Icons.cast_connected_rounded : Icons.cast_rounded,
+                  color: iconColor,
+                  size: overlayStyle ? null : 20,
+                ),
+                tooltip: 'Transmitir para TV',
+                onPressed: () {
+                  if (!overlayStyle) _startHideControlsTimer();
+                  unawaited(_castToTv());
+                },
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  int _currentResumePositionMs() {
+    if (_currentPosition.inMilliseconds > 0) {
+      return _currentPosition.inMilliseconds;
+    }
+    return ((_embedSession?.position ?? 0) * 1000).round();
+  }
+
+  List<StreamSource> _sourcesWithResolvedCurrent(StreamSource resolved) {
+    final copy = List<StreamSource>.of(_sources);
+    if (_currentSourceIndex >= 0 && _currentSourceIndex < copy.length) {
+      copy[_currentSourceIndex] = resolved;
+    } else {
+      copy.insert(0, resolved);
+    }
+    return copy;
+  }
+
+  StreamSource? _resolveDirectCastSource(StreamSource currentSource) {
+    if (!currentSource.isEmbed && currentSource.isDirect) {
+      return currentSource;
+    }
+    final observed = _observedCastMedia;
+    if (observed != null) {
+      return observed.toDirectSource(currentSource);
+    }
+    return null;
+  }
+
+  Future<StreamSource?> _waitForDirectCastSource(
+    StreamSource currentSource,
+  ) async {
+    final immediate = _resolveDirectCastSource(currentSource);
+    if (immediate != null) return immediate;
+    final deadline = DateTime.now().add(const Duration(seconds: 4));
+    while (mounted && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      final found = _resolveDirectCastSource(currentSource);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  Future<bool> _sendToCineyTvAccount(StreamSource source) async {
+    final client = ref.read(supabaseClientProvider);
+    if (client == null) {
+      _showCastMessage('player.cast.failed');
+      return false;
+    }
+    await _checkpointPlayback(pause: true);
+    if (!mounted) return false;
+    final command = TvCastPlaybackCommand(
+      contentId: widget.contentId,
+      pluginId: widget.pluginId,
+      title: _title,
+      contentTitle: widget.contentTitle ?? _title,
+      posterUrl: widget.posterUrl,
+      mediaType: widget.mediaType,
+      server: source.server,
+      resumePositionMs: _currentResumePositionMs(),
+      season: _season,
+      episode: _episode,
+    );
+    try {
+      await TvCastService(client).send(command);
+      if (mounted) _showCastMessage('player.cast.sent');
+      return true;
+    } catch (error) {
+      AppLogger.warn(
+        'Falha ao enviar reprodução ao receiver (${error.runtimeType}).',
+        tag: 'CAST',
+      );
+      if (mounted) _showCastMessage('player.cast.failed');
+      return false;
+    }
+  }
+
+  Future<void> _openAssistedCast(StreamSource source) async {
+    await _checkpointPlayback(pause: true);
+    if (!mounted) return;
+    await CastLiteBridgeService.launchCast(
+      context: context,
+      source: source,
+      sources: _sources,
+      title: widget.contentTitle ?? _title,
+      posterUrl: widget.posterUrl,
+      resumePositionMs: _currentResumePositionMs(),
+      contentId: widget.contentId,
+      season: _season,
+      episode: _episode,
+    );
+  }
+
+  Future<String?> _castDirectToDevice(
+    CastDeviceInfo device,
+    StreamSource currentSource,
+    BuildContext sheetContext,
+  ) async {
+    final directSource = await _waitForDirectCastSource(currentSource);
+    if (!mounted) return null;
+    if (directSource == null) {
+      // Sem URL direta capturada ainda: fecha o painel, pausa e abre o modo assistido.
+      if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+      await _openAssistedCast(currentSource);
+      return null;
+    }
+    await _checkpointPlayback(pause: true);
+    if (!mounted) return null;
+    final errorMessage = await CastLiteBridgeService.castDirect(
+      context: context,
+      deviceId: device.id,
+      source: directSource,
+      sources: _sourcesWithResolvedCurrent(directSource),
+      title: widget.contentTitle ?? _title,
+      posterUrl: widget.posterUrl,
+      resumePositionMs: _currentResumePositionMs(),
+      contentId: widget.contentId,
+      season: _season,
+      episode: _episode,
+      userAgent: _castUserAgent,
+    );
+    if (errorMessage == null && mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Transmitindo para ${device.name}.')),
+      );
+    }
+    return errorMessage;
+  }
+
   Future<void> _castToTv() async {
     if (_sources.isEmpty ||
         _currentSourceIndex < 0 ||
@@ -2240,49 +2522,46 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
     final source = _sources[_currentSourceIndex];
 
-    // No celular, abre o motor de transmissão incorporado ao CiNey.
-    if (!widget.isTv) {
-      await CastLiteBridgeService.launchCast(
-        context: context,
-        source: source,
-        sources: _sources,
-        title: widget.contentTitle ?? _title,
-        posterUrl: widget.posterUrl,
-        resumePositionMs: _currentPosition.inMilliseconds,
-        contentId: widget.contentId,
-        season: _season,
-        episode: _episode,
-      );
+    // No host TV, mantém o envio direto via conta Supabase.
+    if (widget.isTv) {
+      await _sendToCineyTvAccount(source);
       return;
     }
 
-    final client = ref.read(supabaseClientProvider);
-    if (client == null) {
-      _showCastMessage('player.cast.failed');
+    final directCasting = AppPlatformServices.current.directCasting;
+    if (directCasting == null) {
+      await _openAssistedCast(source);
       return;
     }
-    final command = TvCastPlaybackCommand(
-      contentId: widget.contentId,
-      pluginId: widget.pluginId,
-      title: _title,
-      contentTitle: widget.contentTitle ?? _title,
-      posterUrl: widget.posterUrl,
-      mediaType: widget.mediaType,
-      server: source.server,
-      resumePositionMs: _currentPosition.inMilliseconds,
-      season: _season,
-      episode: _episode,
-    );
-    try {
-      await TvCastService(client).send(command);
-      if (mounted) _showCastMessage('player.cast.sent');
-    } catch (error) {
-      AppLogger.warn(
-        'Falha ao enviar reprodução ao receiver (${error.runtimeType}).',
-        tag: 'CAST',
-      );
-      if (mounted) _showCastMessage('player.cast.failed');
+
+    if (!_castDiscoveryStarted) {
+      unawaited(_initDirectCasting());
     }
+    final hasAccount = ref.read(supabaseClientProvider) != null;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetContext) => CastControlSheet(
+        title: widget.contentTitle ?? _title,
+        devices: _castDevices,
+        castState: _castState,
+        mediaReady: _castMediaReady,
+        hasCineyTvAccount: hasAccount,
+        onRefresh: () async {
+          final updated = await directCasting.startDiscovery();
+          if (mounted) _castDevices.value = updated;
+        },
+        onSelectDevice: (device) =>
+            _castDirectToDevice(device, source, sheetContext),
+        onSendToCineyTv: () => _sendToCineyTvAccount(source),
+        onOpenAssistedMode: () => _openAssistedCast(source),
+        onCommand: (action, {positionMs}) =>
+            directCasting.command(action, positionMs: positionMs),
+        onChangeServer: _sources.length > 1 ? _showServerSelectorModal : null,
+      ),
+    );
   }
 
   void _showCastMessage(String key) {

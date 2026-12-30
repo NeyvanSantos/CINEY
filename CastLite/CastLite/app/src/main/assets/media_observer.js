@@ -65,7 +65,7 @@
         if (!active) return;
         pageId = null;
         reported.clear();
-        bridge.postMessage(JSON.stringify({ kind: 'ready' }));
+        bridge.postMessage(JSON.stringify({ kind: 'ready', pageUrl: location.href }));
         document.querySelectorAll('iframe, frame').forEach(function (frame) {
             try { frame.contentWindow.postMessage('CastLiteMediaRefresh', '*'); } catch (_) {}
         });
