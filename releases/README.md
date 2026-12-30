@@ -6,7 +6,7 @@ do repositório.
 
 | Variante | Pasta | Último lançamento mantido nesta organização |
 | --- | --- | --- |
-| Mobile | `mobile/` | `CiNey-v1.0.48.apk` |
+| Mobile | `mobile/` | `CiNey-v1.0.50.apk` |
 | Android TV | `tv/` | `CiNey-v1.0.49-TV.apk` |
 
 Os APKs anteriores foram substituídos após conferir os novos downloads, hashes

@@ -1,8 +1,7 @@
 name: cinemax
 description: "CiNey - host mobile"
 publish_to: 'none'
-version: 1.0.48+45
-
+version: 1.0.50+46
 environment:
   sdk: ^3.11.4
 
